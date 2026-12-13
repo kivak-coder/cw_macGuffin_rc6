@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Cw.Contracts/Cw.Contracts.csproj" />
     <ProjectReference Include="../Cw.Crypto/Cw.Crypto.csproj" />
   </ItemGroup>
 </Project>
