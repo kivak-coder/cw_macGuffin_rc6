@@ -4,3 +4,6 @@ TestResults/
 bin/
 obj/
 TestResults/
+.ini
+.tmp
+.pdf
