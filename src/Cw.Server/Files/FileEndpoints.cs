@@ -62,11 +62,9 @@ internal static class FileEndpoints
             return TypedResults.StatusCode(StatusCodes.Status413PayloadTooLarge);
         }
 
-        var encryptedData = new byte[(int)file.Length];
         using var stream = file.OpenReadStream();
-        await stream.ReadExactlyAsync(encryptedData, cancellationToken);
 
-        var result = await db.TryAddFileAsync(GetUserId(user), path, encryptedData, cancellationToken);
+        var result = await db.TryAddFileAsync(GetUserId(user), path, stream, file.Length, cancellationToken);
         if (result is null)
         {
             return TypedResults.Conflict(new ErrorResponse("file_exists", "Файл по этому пути уже существует."));
@@ -87,14 +85,14 @@ internal static class FileEndpoints
             return InvalidPath();
         }
 
-        var encryptedData = await db.FindFileContentAsync(GetUserId(user), path, cancellationToken);
-        if (encryptedData is null)
+        var content = await db.FindFileContentAsync(GetUserId(user), path, cancellationToken);
+        if (content is null)
         {
             return FileNotFound();
         }
 
         var fileName = path[(path.LastIndexOf('/') + 1)..];
-        return TypedResults.File(encryptedData, MediaTypeNames.Application.Octet, fileDownloadName: fileName);
+        return TypedResults.File(content, MediaTypeNames.Application.Octet, fileDownloadName: fileName);
     }
 
     private static async Task<IResult> DeleteAsync(

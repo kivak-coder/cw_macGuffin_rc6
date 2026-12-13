@@ -11,8 +11,12 @@ var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? throw new InvalidOperationException("Укажите строку подключения ConnectionStrings:Postgres.");
 var jwtTokens = new JwtTokens(builder.Configuration["Jwt:SigningKey"]);
+var storagePath = Path.GetFullPath(
+    builder.Configuration["Storage:RootPath"] ?? "storage", builder.Environment.ContentRootPath);
 
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
+builder.Services.AddSingleton(services =>
+    new FileStorage(storagePath, services.GetRequiredService<ILogger<FileStorage>>()));
 builder.Services.AddSingleton<DbContext>();
 builder.Services.AddSingleton<IPasswordHasher<string>, PasswordHasher<string>>();
 builder.Services.AddSingleton(jwtTokens);
