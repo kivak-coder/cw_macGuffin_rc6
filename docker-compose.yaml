@@ -7,6 +7,7 @@ services:
       URLS: http://0.0.0.0:8080
       ConnectionStrings__Postgres: Host=db;Port=5432;Database=cw_macGuffin_rc6;Username=cw
       PGPASSWORD: ${CW_POSTGRES_PASSWORD:?Set CW_POSTGRES_PASSWORD in .env}
+      Jwt__SigningKey: ${CW_JWT_SIGNING_KEY:-}
     ports:
       - "127.0.0.1:${CW_SERVER_PORT:-5080}:8080"
     depends_on:

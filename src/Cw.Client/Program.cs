@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -17,17 +18,19 @@ if (!Uri.TryCreate(serverAddress, UriKind.Absolute, out var serverUri) ||
 
 using var httpClient = new HttpClient { BaseAddress = serverUri, Timeout = TimeSpan.FromSeconds(15) };
 var api = new ServerApiClient(httpClient);
-string? activeLogin = null;
+var fileCommands = new FileCommands(api);
+LoginResponse? activeSession = null;
 
 while (true)
 {
-    if (activeLogin is null)
+    if (activeSession is null)
     {
         Console.WriteLine("1 — Регистрация, 2 — Вход, 0 — Выход из приложения");
     }
     else
     {
-        Console.WriteLine($"Аккаунт: {activeLogin}");
+        Console.WriteLine($"Аккаунт: {activeSession.Login}");
+        Console.WriteLine("4 — Список файлов, 5 — Загрузить, 6 — Скачать, 7 — Удалить");
         Console.WriteLine("3 — Выйти из аккаунта, 0 — Выход из приложения");
     }
 
@@ -38,43 +41,51 @@ while (true)
         return 0;
     }
 
-    if (activeLogin is not null)
-    {
-        if (action == "3")
-        {
-            activeLogin = null;
-            Console.WriteLine("Вы вышли из аккаунта.");
-        }
-        else
-        {
-            Console.WriteLine("Выберите пункт меню.");
-        }
-
-        continue;
-    }
-
-    if (action is not ("1" or "2"))
-    {
-        Console.WriteLine("Выберите пункт меню.");
-        continue;
-    }
-
-    Console.Write("Логин: ");
-    var login = Console.ReadLine();
-    if (login is null)
-    {
-        return 0;
-    }
-
-    Console.Write("Пароль: ");
-    var password = ReadPassword();
-    if (password is null)
-    {
-        return 0;
-    }
-
     try
     {
+        if (activeSession is not null)
+        {
+            if (action == "3")
+            {
+                activeSession = null;
+                Console.WriteLine("Вы вышли из аккаунта.");
+            }
+            else if (action is "4" or "5" or "6" or "7")
+            {
+                if (await fileCommands.ExecuteAsync(action, activeSession.AccessToken) == HttpStatusCode.Unauthorized)
+                {
+                    activeSession = null;
+                    Console.WriteLine("Сеанс завершён. Войдите снова.");
+                }
+            }
+            else
+            {
+                Console.WriteLine("Выберите пункт меню.");
+            }
+
+            continue;
+        }
+
+        if (action is not ("1" or "2"))
+        {
+            Console.WriteLine("Выберите пункт меню.");
+            continue;
+        }
+
+        Console.Write("Логин: ");
+        var login = Console.ReadLine();
+        if (login is null)
+        {
+            return 0;
+        }
+
+        Console.Write("Пароль: ");
+        var password = ReadPassword();
+        if (password is null)
+        {
+            return 0;
+        }
+
         using var response = action == "1"
             ? await api.RegisterAsync(login, password)
             : await api.LoginAsync(login, password);
@@ -82,10 +93,7 @@ while (true)
         Console.WriteLine($"HTTP {(int)response.StatusCode}");
         if (!response.IsSuccessStatusCode)
         {
-            var error = response.Content.Headers.ContentType?.MediaType == "application/json"
-                ? await response.Content.ReadFromJsonAsync<ErrorResponse>()
-                : null;
-            Console.WriteLine(error?.Message ?? "Сервер отклонил запрос.");
+            Console.WriteLine(await ServerApiClient.ReadErrorMessageAsync(response));
         }
         else if (action == "1")
         {
@@ -94,14 +102,14 @@ while (true)
         else
         {
             var result = await response.Content.ReadFromJsonAsync<LoginResponse>();
-            if (result is null || string.IsNullOrWhiteSpace(result.Login))
+            if (result is null || string.IsNullOrWhiteSpace(result.Login) || string.IsNullOrWhiteSpace(result.AccessToken))
             {
-                Console.WriteLine("Сервер не вернул логин.");
+                Console.WriteLine("Сервер не вернул логин или токен.");
             }
             else
             {
-                activeLogin = result.Login;
-                Console.WriteLine($"Вы вошли как {activeLogin}.");
+                activeSession = result;
+                Console.WriteLine($"Вы вошли как {activeSession.Login}.");
             }
         }
     }
@@ -116,6 +124,10 @@ while (true)
     catch (JsonException)
     {
         Console.Error.WriteLine("Сервер вернул ответ в неожиданном формате.");
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+    {
+        Console.Error.WriteLine($"Не удалось обработать файл. {error.Message}");
     }
 
     Console.WriteLine();

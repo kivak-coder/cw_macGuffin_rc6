@@ -43,6 +43,7 @@ internal static class AuthEndpoints
 
     private static async Task<IResult> LoginAsync(
         LoginRequest request, DbContext db, IPasswordHasher<string> hasher,
+        JwtTokens tokens,
         CancellationToken cancellationToken)
     {
         var login = request.Login?.Trim() ?? string.Empty;
@@ -51,16 +52,16 @@ internal static class AuthEndpoints
             return TypedResults.BadRequest(error);
         }
 
-        var passwordHash = await db.FindPasswordHashAsync(login, cancellationToken);
-        if (passwordHash is null ||
-            hasher.VerifyHashedPassword(login, passwordHash, request.Password) == PasswordVerificationResult.Failed)
+        var account = await db.FindUserAsync(login, cancellationToken);
+        if (account is not { } user ||
+            hasher.VerifyHashedPassword(login, user.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
         {
             return TypedResults.Json(
                 new ErrorResponse("invalid_credentials", "Неверный логин или пароль."),
                 statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        return TypedResults.Ok(new LoginResponse(login));
+        return TypedResults.Ok(tokens.Issue(user.Id, login));
     }
 
     private static ErrorResponse? ValidateCredentials(string login, string? password)
