@@ -9,3 +9,5 @@ TestResults/
 .pdf
 /.env
 /storage
+/encrypted
+/decrypted
