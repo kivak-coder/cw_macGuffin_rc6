@@ -95,7 +95,8 @@ internal sealed class FileCommands(ServerApiClient api)
         var directory = Path.GetDirectoryName(destination)
             ?? throw new IOException("Укажите имя файла в существующей папке.");
         var temporaryPath = Path.Combine(directory, Path.GetRandomFileName());
-        var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            bufferSize: 64 * 1024, FileOptions.Asynchronous);
 
         try
         {

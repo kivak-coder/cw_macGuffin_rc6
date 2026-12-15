@@ -2,6 +2,6 @@ namespace Cw.Crypto;
 
 public enum CipherAlgorithm
 {
-    MacGuffin,
-    RC6
+    MacGuffin = 1,
+    RC6 = 2
 }

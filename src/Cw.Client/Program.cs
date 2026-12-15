@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Cw.Client;
@@ -34,6 +35,7 @@ while (true)
         Console.WriteLine("3 — Выйти из аккаунта, 0 — Выход из приложения");
     }
 
+    Console.WriteLine("8 — Зашифровать локальный файл, 9 — Расшифровать локальный файл");
     Console.Write("> ");
     var action = Console.ReadLine()?.Trim();
     if (action is null or "0")
@@ -43,6 +45,12 @@ while (true)
 
     try
     {
+        if (action is "8" or "9")
+        {
+            await FileCryptoCommands.ExecuteAsync(action == "8", ReadSecret);
+            continue;
+        }
+
         if (activeSession is not null)
         {
             if (action == "3")
@@ -80,7 +88,7 @@ while (true)
         }
 
         Console.Write("Пароль: ");
-        var password = ReadPassword();
+        var password = ReadSecret();
         if (password is null)
         {
             return 0;
@@ -125,7 +133,8 @@ while (true)
     {
         Console.Error.WriteLine("Сервер вернул ответ в неожиданном формате.");
     }
-    catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+        or InvalidDataException or CryptographicException)
     {
         Console.Error.WriteLine($"Не удалось обработать файл. {error.Message}");
     }
@@ -133,7 +142,7 @@ while (true)
     Console.WriteLine();
 }
 
-static string? ReadPassword()
+static string? ReadSecret()
 {
     if (Console.IsInputRedirected)
     {
