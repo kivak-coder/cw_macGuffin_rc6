@@ -1,6 +1,7 @@
 .git
 .env
 .env.*
+storage
 **/bin
 **/obj
 **/TestResults
