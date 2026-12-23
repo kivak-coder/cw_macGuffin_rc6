@@ -1,4 +1,3 @@
-using System.Data;
 using Cw.Contracts.Responses;
 using Cw.Server.Files;
 using Npgsql;
@@ -28,53 +27,13 @@ internal sealed class DbContext(NpgsqlDataSource dataSource, FileStorage storage
                 size_bytes bigint NOT NULL,
                 UNIQUE (user_id, path)
             );
+
+            LOCK TABLE files IN ACCESS EXCLUSIVE MODE;
             """, connection, transaction);
 
         await command.ExecuteNonQueryAsync();
-        command.CommandText = "LOCK TABLE files IN ACCESS EXCLUSIVE MODE";
-        await command.ExecuteNonQueryAsync();
-        await MigrateStoredFilesAsync(connection, transaction);
         await RecoverFileDeletionsAsync(connection, transaction);
-        await RelocateFlatFilesAsync(connection, transaction);
         await transaction.CommitAsync();
-    }
-
-    private async Task MigrateStoredFilesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction)
-    {
-        await using var command = new NpgsqlCommand("""
-            SELECT EXISTS (
-                SELECT 1 FROM pg_attribute
-                WHERE attrelid = 'files'::regclass
-                    AND attname = 'encrypted_data'
-                    AND NOT attisdropped
-            )
-            """, connection, transaction);
-
-        if (await command.ExecuteScalarAsync() is not true)
-        {
-            return;
-        }
-
-        command.CommandText = "SELECT user_id, id, size_bytes, encrypted_data FROM files ORDER BY id";
-        await using (var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess))
-        {
-            while (await reader.ReadAsync())
-            {
-                var userId = reader.GetInt64(0);
-                var id = reader.GetInt64(1);
-                var sizeBytes = reader.GetInt64(2);
-                using var content = reader.GetStream(3);
-                await storage.WriteAsync(userId, id, content, sizeBytes, CancellationToken.None, overwrite: true);
-            }
-        }
-
-        command.CommandText = """
-            ALTER TABLE files
-                ALTER COLUMN size_bytes DROP EXPRESSION,
-                ALTER COLUMN size_bytes SET NOT NULL,
-                DROP COLUMN encrypted_data
-            """;
-        await command.ExecuteNonQueryAsync();
     }
 
     private async Task RecoverFileDeletionsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction)
@@ -87,7 +46,7 @@ internal sealed class DbContext(NpgsqlDataSource dataSource, FileStorage storage
         foreach (var (userId, id) in storage.GetStagedDeletions())
         {
             idParameter.Value = id;
-            if (await command.ExecuteScalarAsync() is long ownerId && (userId is null || userId == ownerId))
+            if (await command.ExecuteScalarAsync() is long ownerId && userId == ownerId)
             {
                 storage.RestoreStagedFile(userId, id);
             }
@@ -95,22 +54,6 @@ internal sealed class DbContext(NpgsqlDataSource dataSource, FileStorage storage
             {
                 storage.CompleteDeletion(userId, id);
             }
-        }
-    }
-
-    private async Task RelocateFlatFilesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction)
-    {
-        if (!storage.HasFlatFiles())
-        {
-            return;
-        }
-
-        await using var command = new NpgsqlCommand(
-            "SELECT user_id, id FROM files", connection, transaction);
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-        {
-            storage.MoveFlatFile(reader.GetInt64(0), reader.GetInt64(1));
         }
     }
 

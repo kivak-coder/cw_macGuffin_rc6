@@ -2,6 +2,8 @@ namespace Cw.Crypto;
 
 internal sealed class BlockModeTransform
 {
+    private const int MinimumParallelBlocks = 128;
+
     private readonly IBlockCipher _cipher;
     private readonly FileCipherMode _mode;
     private readonly byte[] _state;
@@ -24,6 +26,83 @@ internal sealed class BlockModeTransform
         }
     }
 
+    public void TransformBlocks(ReadOnlyMemory<byte> input, Memory<byte> output, bool decrypt,
+        CancellationToken cancellationToken)
+    {
+        var blockSize = _cipher.BlockSize;
+        var blockCount = input.Length / blockSize;
+        var usesCounter = _mode is FileCipherMode.Ctr or FileCipherMode.RandomDelta;
+        var decryptsFeedback = decrypt && (_mode is FileCipherMode.Cbc or FileCipherMode.Cfb);
+
+        if (blockCount < MinimumParallelBlocks || Environment.ProcessorCount == 1 ||
+            !(_mode == FileCipherMode.Ecb || usesCounter || decryptsFeedback))
+        {
+            for (var offset = 0; offset < input.Length; offset += blockSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Transform(input.Span.Slice(offset, blockSize), output.Span.Slice(offset, blockSize), decrypt);
+            }
+
+            return;
+        }
+
+        Parallel.For(0, blockCount, new ParallelOptions { CancellationToken = cancellationToken },
+            index => TransformIndependentBlock(input.Span, output.Span, index, decrypt));
+
+        if (usesCounter)
+        {
+            AddCounter(_state, blockCount);
+        }
+        else if (decryptsFeedback)
+        {
+            input.Span[^blockSize..].CopyTo(_state);
+        }
+    }
+
+    private void TransformIndependentBlock(ReadOnlySpan<byte> input, Span<byte> output, int index, bool decrypt)
+    {
+        var blockSize = _cipher.BlockSize;
+        var offset = index * blockSize;
+        var source = input.Slice(offset, blockSize);
+        var destination = output.Slice(offset, blockSize);
+
+        switch (_mode)
+        {
+            case FileCipherMode.Ecb:
+                TransformBlock(source, destination, decrypt);
+                break;
+            case FileCipherMode.Cbc:
+            case FileCipherMode.Cfb:
+                ReadOnlySpan<byte> previous = offset == 0 ? _state : input.Slice(offset - blockSize, blockSize);
+                if (_mode == FileCipherMode.Cbc)
+                {
+                    TransformWithState(source, destination, previous, decrypt: true);
+                }
+                else
+                {
+                    _cipher.EncryptBlock(previous, destination);
+                    Xor(destination, source);
+                }
+
+                break;
+            case FileCipherMode.Ctr:
+            case FileCipherMode.RandomDelta:
+                Span<byte> counter = stackalloc byte[blockSize];
+                AddCounter(counter, index);
+                if (_mode == FileCipherMode.Ctr)
+                {
+                    _cipher.EncryptBlock(counter, destination);
+                    Xor(destination, source);
+                }
+                else
+                {
+                    TransformWithState(source, destination, counter, decrypt);
+                }
+
+                break;
+        }
+    }
+
     public void Transform(ReadOnlySpan<byte> input, Span<byte> output, bool decrypt)
     {
         switch (_mode)
@@ -33,7 +112,7 @@ internal sealed class BlockModeTransform
                 break;
             case FileCipherMode.Cbc:
             case FileCipherMode.Pcbc:
-                TransformWithState(input, output, decrypt);
+                TransformWithState(input, output, _state, decrypt);
                 if (_mode == FileCipherMode.Pcbc)
                 {
                     input.CopyTo(_state);
@@ -70,11 +149,11 @@ internal sealed class BlockModeTransform
             case FileCipherMode.Ctr:
                 _cipher.EncryptBlock(_state, output);
                 Xor(output, input);
-                AdvanceCounter();
+                AddCounter(_state, 1);
                 break;
             case FileCipherMode.RandomDelta:
-                TransformWithState(input, output, decrypt);
-                AdvanceCounter();
+                TransformWithState(input, output, _state, decrypt);
+                AddCounter(_state, 1);
                 break;
             default:
                 throw new InvalidDataException("Неизвестный режим шифрования.");
@@ -93,29 +172,29 @@ internal sealed class BlockModeTransform
         }
     }
 
-    private void TransformWithState(ReadOnlySpan<byte> input, Span<byte> output, bool decrypt)
+    private void TransformWithState(ReadOnlySpan<byte> input, Span<byte> output, ReadOnlySpan<byte> state, bool decrypt)
     {
         if (decrypt)
         {
             _cipher.DecryptBlock(input, output);
-            Xor(output, _state);
+            Xor(output, state);
         }
         else
         {
             Span<byte> buffer = stackalloc byte[_cipher.BlockSize];
             input.CopyTo(buffer);
-            Xor(buffer, _state);
+            Xor(buffer, state);
             _cipher.EncryptBlock(buffer, output);
         }
     }
 
-    private void AdvanceCounter()
+    private void AddCounter(Span<byte> destination, int blocks)
     {
-        var carry = 0;
+        long carry = 0;
         for (var index = _state.Length - 1; index >= 0; index--)
         {
-            var sum = _state[index] + _step[index] + carry;
-            _state[index] = (byte)(sum & 0xFF);
+            var sum = _state[index] + (long)_step[index] * blocks + carry;
+            destination[index] = (byte)(sum & 0xFF);
             carry = sum >> 8;
         }
     }

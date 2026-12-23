@@ -7,8 +7,7 @@ internal sealed class FileStorage(string rootPath, ILogger<FileStorage> logger)
     public void Initialize() => Directory.CreateDirectory(rootPath);
 
     public async Task WriteAsync(
-        long userId, long id, Stream content, long sizeBytes, CancellationToken cancellationToken,
-        bool overwrite = false)
+        long userId, long id, Stream content, long sizeBytes, CancellationToken cancellationToken)
     {
         var directory = Directory.CreateDirectory(GetUserDirectory(userId)).FullName;
         var temporaryPath = Path.Combine(directory, Path.GetRandomFileName());
@@ -28,7 +27,7 @@ internal sealed class FileStorage(string rootPath, ILogger<FileStorage> logger)
                 output.Flush(flushToDisk: true);
             }
 
-            File.Move(temporaryPath, GetPath(userId, id), overwrite);
+            File.Move(temporaryPath, GetPath(userId, id));
         }
         finally
         {
@@ -51,30 +50,13 @@ internal sealed class FileStorage(string rootPath, ILogger<FileStorage> logger)
         }
     }
 
-    public void CompleteDeletion(long? userId, long id) => DeletePath(GetDeletionPath(userId, id));
+    public void CompleteDeletion(long userId, long id) => DeletePath(GetDeletionPath(userId, id));
 
-    public void RestoreStagedFile(long? userId, long id) =>
+    public void RestoreStagedFile(long userId, long id) =>
         File.Move(GetDeletionPath(userId, id), GetPath(userId, id));
 
-    public bool HasFlatFiles() => Directory.EnumerateFiles(rootPath, "*.bin").Any();
-
-    public void MoveFlatFile(long userId, long id)
+    public IEnumerable<(long UserId, long Id)> GetStagedDeletions()
     {
-        var source = GetPath(null, id);
-        if (File.Exists(source))
-        {
-            Directory.CreateDirectory(GetUserDirectory(userId));
-            File.Move(source, GetPath(userId, id));
-        }
-    }
-
-    public IEnumerable<(long? UserId, long Id)> GetStagedDeletions()
-    {
-        foreach (var id in GetStagedFileIds(rootPath))
-        {
-            yield return (null, id);
-        }
-
         foreach (var directory in Directory.EnumerateDirectories(rootPath))
         {
             if (long.TryParse(Path.GetFileName(directory), NumberStyles.None,
@@ -113,14 +95,13 @@ internal sealed class FileStorage(string rootPath, ILogger<FileStorage> logger)
         }
     }
 
-    private string GetUserDirectory(long? userId) => userId is long id
-        ? Path.Combine(rootPath, id.ToString(CultureInfo.InvariantCulture))
-        : rootPath;
+    private string GetUserDirectory(long userId) =>
+        Path.Combine(rootPath, userId.ToString(CultureInfo.InvariantCulture));
 
-    private string GetPath(long? userId, long id) =>
+    private string GetPath(long userId, long id) =>
         Path.Combine(GetUserDirectory(userId), id.ToString(CultureInfo.InvariantCulture) + ".bin");
 
-    private string GetDeletionPath(long? userId, long id) => Path.ChangeExtension(GetPath(userId, id), ".deleting");
+    private string GetDeletionPath(long userId, long id) => Path.ChangeExtension(GetPath(userId, id), ".deleting");
 
     private void DeletePath(string path)
     {

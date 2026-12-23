@@ -7,12 +7,14 @@ namespace Cw.Client;
 
 internal sealed class ServerApiClient(HttpClient httpClient)
 {
+    private const int UploadBufferSize = 64 * 1024;
+
     public Task<HttpResponseMessage> RegisterAsync(string login, string password) =>
         httpClient.PostAsJsonAsync("/api/auth/register", new RegisterRequest(login, password));
 
     public Task<HttpResponseMessage> LoginAsync(string login, string password) =>
         httpClient.PostAsJsonAsync("/api/auth/login", new LoginRequest(login, password));
-
+ 
     public Task<HttpResponseMessage> ListFilesAsync(string token) =>
         SendAsync(HttpMethod.Get, "/api/files", token);
 
@@ -25,7 +27,7 @@ internal sealed class ServerApiClient(HttpClient httpClient)
     public async Task<HttpResponseMessage> UploadFileAsync(string token, string path, string localPath)
     {
         await using var file = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read,
-            bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            bufferSize: UploadBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(path), "path");
         form.Add(new StreamContent(file), "file", Path.GetFileName(localPath));

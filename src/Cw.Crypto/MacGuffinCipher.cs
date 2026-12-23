@@ -11,7 +11,6 @@ public sealed class MacGuffinCipher : IBlockCipher
     private const int RoundCount = 32;
     private const int RoundKeyWordCount = 3;
 
-    // The MacGuffin specification selects two input bits from each of three words.
     private static readonly byte[][] SBoxInputBits =
     [
         [2, 5, 6, 9, 11, 13],
@@ -24,7 +23,6 @@ public sealed class MacGuffinCipher : IBlockCipher
         [11, 13, 0, 4, 3, 9],
     ];
 
-    // Two-bit outputs of S1–S8 in the input order specified by Blaze and Schneier.
     private static readonly byte[][] SBoxes =
     [
         [

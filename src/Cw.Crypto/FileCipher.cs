@@ -7,8 +7,6 @@ public static class FileCipher
 {
     public const int KeySizeInBytes = 16;
     public const string FileExtension = ".cwenc";
-
-    private const byte LegacyVersion = 1;
     private const byte Version = 2;
     private const int VersionOffset = 4;
     private const int AlgorithmOffset = 5;
@@ -16,7 +14,6 @@ public static class FileCipher
     private const int PaddingOffset = 7;
     private const int LengthOffset = 8;
     private const int NonceSize = 16;
-    private const int LegacyHeaderSize = 6 + NonceSize;
     private const int HeaderSize = LengthOffset + sizeof(long) + NonceSize;
     private const int TagSize = 32;
     private const int BufferSize = 64 * 1024;
@@ -64,21 +61,19 @@ public static class FileCipher
         ValidateKey(key.Span);
         await using var input = OpenInput(inputPath);
         var header = await ReadHeaderAsync(input, cancellationToken);
-        var legacy = header[VersionOffset] == LegacyVersion;
         var algorithm = (CipherAlgorithm)header[AlgorithmOffset];
-        var mode = legacy ? FileCipherMode.Cbc : (FileCipherMode)header[ModeOffset];
-        var padding = legacy ? PaddingMode.PKCS7 : (PaddingMode)header[PaddingOffset];
+        var mode = (FileCipherMode)header[ModeOffset];
+        var padding = (PaddingMode)header[PaddingOffset];
         ValidateModeAndPadding(mode, padding);
-        var plaintextLength = legacy ? (long?)null : BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(LengthOffset));
+        var plaintextLength = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(LengthOffset));
         var (cipher, authentication) = CreateCryptography(algorithm, key.Span, header);
         using (authentication)
         {
             var payloadLength = input.Length - header.Length - TagSize;
             var ciphertextLength = payloadLength - (mode == FileCipherMode.RandomDelta ? cipher.BlockSize : 0);
             if (ciphertextLength < 0 || ciphertextLength % cipher.BlockSize != 0 ||
-                (legacy && ciphertextLength == 0) ||
-                (plaintextLength is long length && (length < 0 || length > ciphertextLength ||
-                    ciphertextLength - length != GetPaddingCount(length, cipher.BlockSize, padding))))
+                plaintextLength < 0 || plaintextLength > ciphertextLength ||
+                ciphertextLength - plaintextLength != GetPaddingCount(plaintextLength, cipher.BlockSize, padding))
             {
                 throw new InvalidDataException("Зашифрованный файл повреждён или неполон.");
             }
@@ -102,16 +97,13 @@ public static class FileCipher
 
     private static async Task<byte[]> ReadHeaderAsync(Stream input, CancellationToken cancellationToken)
     {
-        var prefix = new byte[AlgorithmOffset + 1];
-        if (await input.ReadAtLeastAsync(prefix, prefix.Length, false, cancellationToken) != prefix.Length ||
-            !prefix.AsSpan(0, Magic.Length).SequenceEqual(Magic) || prefix[VersionOffset] is not (LegacyVersion or Version))
+        var header = new byte[HeaderSize];
+        if (await input.ReadAtLeastAsync(header, header.Length, false, cancellationToken) != header.Length ||
+            !header.AsSpan(0, Magic.Length).SequenceEqual(Magic) || header[VersionOffset] != Version)
         {
             throw new InvalidDataException("Файл имеет неизвестный формат или версию шифрования.");
         }
 
-        var header = new byte[prefix[VersionOffset] == LegacyVersion ? LegacyHeaderSize : HeaderSize];
-        prefix.AsSpan().CopyTo(header);
-        await input.ReadExactlyAsync(header.AsMemory(prefix.Length), cancellationToken);
         return header;
     }
 
@@ -176,7 +168,7 @@ public static class FileCipher
     }
 
     private static async Task DecryptBlocksAsync(Stream input, Stream output, int blockSize, long ciphertextLength,
-        long? plaintextLength, PaddingMode padding, BlockModeTransform transform, IncrementalHash authentication,
+        long plaintextLength, PaddingMode padding, BlockModeTransform transform, IncrementalHash authentication,
         CancellationToken cancellationToken)
     {
         if (ciphertextLength == 0)
@@ -194,7 +186,7 @@ public static class FileCipher
         authentication.AppendData(buffer.AsSpan(0, blockSize));
         await VerifyTagAsync(input, authentication, cancellationToken);
         transform.Transform(buffer.AsSpan(0, blockSize), transformed.AsSpan(0, blockSize), decrypt: true);
-        var paddingLength = plaintextLength is long length ? (int)(ciphertextLength - length) : transformed[blockSize - 1];
+        var paddingLength = (int)(ciphertextLength - plaintextLength);
         ValidatePadding(transformed.AsSpan(0, blockSize), paddingLength, padding);
         await output.WriteAsync(transformed.AsMemory(0, blockSize - paddingLength), cancellationToken);
     }
@@ -208,10 +200,8 @@ public static class FileCipher
             var chunkSize = (int)Math.Min(buffer.Length, remaining);
             await input.ReadExactlyAsync(buffer.AsMemory(0, chunkSize), cancellationToken);
 
-            for (var offset = 0; offset < chunkSize; offset += blockSize)
-            {
-                transform.Transform(buffer.AsSpan(offset, blockSize), transformed.AsSpan(offset, blockSize), decrypt);
-            }
+            transform.TransformBlocks(buffer.AsMemory(0, chunkSize), transformed.AsMemory(0, chunkSize),
+                decrypt, cancellationToken);
 
             authentication.AppendData((decrypt ? buffer : transformed).AsSpan(0, chunkSize));
             await output.WriteAsync(transformed.AsMemory(0, chunkSize), cancellationToken);

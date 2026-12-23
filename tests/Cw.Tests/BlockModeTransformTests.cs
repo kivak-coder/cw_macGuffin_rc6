@@ -42,6 +42,48 @@ public sealed class BlockModeTransformTests
         Assert.Equal(plaintext, output);
     }
 
+    [Theory]
+    [InlineData(FileCipherMode.Ecb, false)]
+    [InlineData(FileCipherMode.Ecb, true)]
+    [InlineData(FileCipherMode.Ctr, false)]
+    [InlineData(FileCipherMode.Ctr, true)]
+    [InlineData(FileCipherMode.RandomDelta, false)]
+    [InlineData(FileCipherMode.RandomDelta, true)]
+    [InlineData(FileCipherMode.Cbc, true)]
+    [InlineData(FileCipherMode.Cfb, true)]
+    public void BatchedProcessingMatchesSequentialProcessingAcrossBufferBoundaries(FileCipherMode mode, bool decrypt)
+    {
+        var key = new byte[16];
+        foreach (var cipher in new IBlockCipher[] { new MacGuffinCipher(key), new RC6Cipher(key) })
+        {
+            var blockSize = cipher.BlockSize;
+            var initial = new byte[blockSize];
+            initial.AsSpan().Fill(0xFF);
+            initial[^1] = 0xFB;
+            var batchSizes = new[] { 300 * blockSize, 320 * blockSize, 3 * blockSize };
+            var input = RandomNumberGenerator.GetBytes(batchSizes.Sum());
+            var expected = new byte[input.Length];
+            var actual = new byte[input.Length];
+            var sequential = new BlockModeTransform(cipher, mode, initial);
+            var batched = new BlockModeTransform(cipher, mode, initial);
+
+            for (var offset = 0; offset < input.Length; offset += blockSize)
+            {
+                sequential.Transform(input.AsSpan(offset, blockSize), expected.AsSpan(offset, blockSize), decrypt);
+            }
+
+            var position = 0;
+            foreach (var batchSize in batchSizes)
+            {
+                batched.TransformBlocks(input.AsMemory(position, batchSize), actual.AsMemory(position, batchSize),
+                    decrypt, CancellationToken.None);
+                position += batchSize;
+            }
+
+            Assert.Equal(expected, actual);
+        }
+    }
+
     private sealed class AesBlockCipher(Aes aes) : IBlockCipher
     {
         public int BlockSize => aes.BlockSize / 8;

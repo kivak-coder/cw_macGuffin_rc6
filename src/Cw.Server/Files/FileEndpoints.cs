@@ -11,7 +11,7 @@ namespace Cw.Server.Files;
 
 internal static class FileEndpoints
 {
-    private const int MaxFileSize = 10 * 1024 * 1024;
+    private const int MaxFileSize = 20 * 1024 * 1024;
 
     public static void MapFileEndpoints(this IEndpointRouteBuilder endpoints)
     {

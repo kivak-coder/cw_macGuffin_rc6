@@ -43,19 +43,6 @@ public sealed class FileCipherTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task DecryptsAFileProducedByVersionOne()
-    {
-        var encrypted = InDirectory("version1.cwenc");
-        var decrypted = InDirectory("restored.bin");
-        var key = Convert.FromHexString("000102030405060708090A0B0C0D0E0F");
-        await File.WriteAllBytesAsync(encrypted, Convert.FromBase64String(
-            "Q1dDRgEBADEsfB8XQV0moai4FluU4dVcsnJGW/Bu4aE5yLezQ+AQRp+UkPHVBvwcAHWswiWp5juvc3Ma+BE="));
-
-        Assert.Equal(CipherAlgorithm.MacGuffin, await FileCipher.DecryptAsync(encrypted, decrypted, key));
-        Assert.Equal(new byte[] { 1, 2, 3, 0, 0 }, await File.ReadAllBytesAsync(decrypted));
-    }
-
     [Theory]
     [InlineData(6, (byte)FileCipherMode.Ofb)]
     [InlineData(7, (byte)PaddingMode.ANSIX923)]
